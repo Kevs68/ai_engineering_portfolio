@@ -3,11 +3,13 @@ from pathlib import Path # Handles file and folder paths.
 import joblib # Loads the previously trained machine learning model.
 import numpy as np # Handles numerical data and creates arrays for predictions.
 import pandas as pd # Organizes results into tables and DataFrames.
+import shap
+import matplotlib.pyplot as plt
 import streamlit as st # Creates the interactive web application.
 from sklearn.model_selection import train_test_split 
 
 from sklearn.datasets import load_iris # Loads the Iris flower dataset.
-from lime.lime_tabular import LimeTabularExplainer # 	Loads the Iris flower dataset.
+from lime.lime_tabular import LimeTabularExplainer # It imports the LIME tabular explainer, which generates explanations for individual predictions using tabular data.
 
 # PROJECT PATHS - This section identifies where your project and trained model are located.
 
@@ -49,11 +51,10 @@ st.set_page_config(
 
 iris = load_iris()
 
-feature_names = iris.feature_names # Petal and Sepal Length and Width
-class_names = iris.target_names # Setosa and others
-
 X = iris.data # Stores the flower measurements
 y = iris.target # Stores the actual species labels.
+
+#Train Test Split
 
 X_train, X_test, y_train, y_test = train_test_split(
     X,
@@ -93,7 +94,7 @@ n_estimators = model_artifact["n_estimators"]
 random_state = model_artifact["random_state"]
 
 
-# CREATE LIME EXPLAINER
+# CACHED and CREATE LIME EXPLAINER
 
 @st.cache_resource # Caches the LIME explainer so Streamlit can reuse it instead of repeatedly creating a new explainer whenever the application reruns.
 
@@ -117,6 +118,20 @@ def create_lime_explainer():
 
 lime_explainer = create_lime_explainer() # Execute the function
 
+
+
+# ============================================================
+# CACHED SHAP EXPLAINER
+# ============================================================
+
+@st.cache_resource
+def create_shap_explainer():
+
+    return shap.TreeExplainer(model)
+
+shap_explainer =  create_shap_explainer()
+
+
 # TITLE
 
 st.title("🌸 Explainable Iris Classifier")
@@ -133,7 +148,8 @@ st.divider() # Line separator in the streamline interface
 st.subheader("Model")
 
 st.write("Model: Random Forest Classifier")
-st.write("Number of Trees: {n_estimators}")
+st.write(f"Number of Trees: {n_estimators}")
+st.write(f"Random State: {random_state}")
 st.write("Dataset: Iris")
 
 # USER INPUT - Button Interface
@@ -201,7 +217,7 @@ if st.button("Predict Flower", type="primary"): # Button and The type="primary" 
 
     # Actual Name of the corresponding flower
     
-    predicted_species = class_names[prediction]
+    predicted_species = class_names[list(model.classes_).index(prediction)]
 
     # Prediction Result
 
@@ -244,13 +260,15 @@ if st.button("Predict Flower", type="primary"): # Button and The type="primary" 
 
     st.subheader("LIME Explanation")
 
+    prediction_index = list(model.classes_).index(prediction)
+
     lime_explanation = lime_explainer.explain_instance(
         data_row = new_flower[0],
         predict_fn = model.predict_proba, # # You're giving LIME the model's probability prediction function.
         # Instead of only asking - model.predict(sample) which might return Virginica, 
         # I'm only asking model.predict_proba(sample)
         # Setosa      0.01, Versicolor 0.05 and Virginica  0.94
-        labels=(prediction,), # # This tells LIME which class you want to explain. Explanation
+        labels=(prediction_index,), # # This tells LIME which class you want to explain. Explanation
         # Suppose: predicted_class = 2 / 2 = Virginica -- 
         # Then you're saying: "Explain class 2, which is Virginica." 
         # (2,) is a tuple containing one item, (2) is simply the number 2
@@ -259,7 +277,7 @@ if st.button("Predict Flower", type="primary"): # Button and The type="primary" 
     )
 
     lime_results = lime_explanation.as_list(
-        label=prediction
+        label=prediction_index
     )
 
     lime_df = pd.DataFrame(
@@ -286,7 +304,7 @@ if st.button("Predict Flower", type="primary"): # Button and The type="primary" 
     # LIME GRAPH
 
     figure = lime_explanation.as_pyplot_figure(
-        label=prediction
+        label=prediction_index
     )
 
     figure.set_size_inches(10,5)
@@ -298,6 +316,159 @@ if st.button("Predict Flower", type="primary"): # Button and The type="primary" 
         clear_figure=True
     )
 
+
+    # ============================================================
+    # LOCAL SHAP EXPLANATION
+    # ============================================================
+
+    st.divider()
+
+    st.subheader("SHAP Explanation (Local)")
+
+    # Calculate SHAP values for the user's input
+    shap_values = shap_explainer.shap_values(new_flower)
+
+    # ------------------------------------------------------------
+    # Normalize SHAP output across different SHAP versions
+    # ------------------------------------------------------------
+
+    if isinstance(shap_values, list):
+
+        # Older SHAP format:
+        # One array per class
+
+        local_shap_values = np.asarray(
+            shap_values[prediction_index]
+        )[0]
+
+    else:
+
+        shap_array = np.asarray(shap_values)
+
+        if shap_array.ndim == 3:
+            
+            # Newer SHAP format:
+            # samples x features x classes
+
+            local_shap_values = shap_array[
+                0, :, prediction_index
+            ]
+
+        elif shap_array.ndim == 2:
+
+            # Single-output format:
+            # samples x features
+
+            local_shap_values = shap_array[0]
+
+        else:
+
+            raise ValueError(
+                f"Unexpected SHAP Output shape: "
+                f"{shap_array.shape}"
+            )
+
+    # ------------------------------------------------------------
+    # Get SHAP base value for the predicted class
+    # ------------------------------------------------------------
+
+    expected_values = shap_explainer.expected_value
+
+    if isinstance(expected_values, (list, tuple)):
+
+        selected_base_value = expected_values[
+            prediction_index
+        ]
+
+    else:
+
+        expected_array = np.asarray(expected_values)
+
+        if expected_array.ndim == 0:
+
+            selected_base_value = expected_array.item()
+
+        elif expected_array.size == 1:
+
+            selected_base_value = expected_array.reshape(-1)[0]
+
+        else:
+
+            selected_base_value = expected_array.reshape(-1)[
+                prediction_index
+            ]
+
+    selected_base_value = float(selected_base_value)
+
+    # ------------------------------------------------------------
+    # Display SHAP Feature Contribution
+    # -----------------------------------------------------------
+
+    local_shap_df = pd.DataFrame({
+
+        "Feature": feature_names,
+
+        "Input Value": new_flower[0],
+
+        "SHAP Value": local_shap_values
+    })
+
+    local_shap_df["Absolute SHAP"] = (
+        local_shap_df["SHAP Value"].abs()
+    )
+
+    local_shap_df = local_shap_df.sort_values(
+        by="Absolute SHAP",
+        ascending=False
+    )
+
+    st.write("Feature Contributions:")
+
+    st.dataframe(
+        local_shap_df[
+            ["Feature", "Input Value", "SHAP Value"]
+        ],
+        hide_index=True
+    )
+
+    # ------------------------------------------------------------
+    # Generate Dynamic SHAP Waterfall Plot
+    # ------------------------------------------------------------
+
+    shap_explanation = shap.Explanation(
+
+        values=local_shap_values,
+
+        base_values=selected_base_value,
+
+        data=new_flower[0],
+
+        feature_names=feature_names
+    )
+
+    st.write("SHAP Waterfall Plot:")
+
+    shap_figure = plt.figure(figsize=(10, 6))
+
+    shap.plots.waterfall(
+        shap_explanation,
+        max_display=len(feature_names),
+        show=False
+    )
+
+    st.pyplot(
+        plt.gcf(),
+        clear_figure=True
+    )
+
+    plt.close(shap_figure)
+
+
+
+
+
+
+
 # FEATURE IMPORTANCE
 
 st.divider()
@@ -308,7 +479,7 @@ importance_df = pd.DataFrame(
     {
         "Feature": feature_names,
         "Importance": model.feature_importances_
-    }
+    }   
 ).sort_values(
     by="Importance",
     ascending=False
@@ -320,3 +491,48 @@ st.dataframe(
     importance_df,
     hide_index=True
 )
+
+
+# ============================================================
+# GLOBAL SHAP BEESWARM EXPLANATIONS
+# ============================================================
+
+st.divider()
+
+st.subheader("Global SHAP Explainability")
+
+st.write(
+    "These visualizations show how the features influence ",
+    "the model's predictions across the Iris dataset"
+)
+
+figures_dir = PROJECT_ROOT / "reports" / "figures"
+
+# Display one global SHAP beeswarm plot per Iris class
+
+for class_name in class_names:
+
+    shap_image_path = (
+        figures_dir / 
+        f"GLOBAL_SHAP_Beeswarm_{class_name}.png"
+    )
+
+    if shap_image_path.exists():
+
+        st.markdown(
+            f"### Global SHAP - {class_name.title()}"
+        )
+
+        st.image(
+            str(shap_image_path),
+            caption=f"Global SHAP Beeswarm -  {class_name.title()}",
+            width="stretch"
+        )
+
+    else:
+
+        st.warning(
+            f"SHAP visualization not found: "
+            f"{shap_image_path.name}"
+        )
+        

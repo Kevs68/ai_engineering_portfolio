@@ -1,0 +1,29 @@
+flowchart TD
+
+    A["Iris Dataset"] --> B["Data Loading"]
+    B --> C["Train/Test Split"]
+
+    C --> D["Random Forest Training"]
+    D --> E["Trained Model"]
+
+    E --> F["Model Artifact<br/>iris_random_forest.joblib"]
+
+    C --> G["Model Evaluation"]
+    G --> H["Confusion Matrix"]
+    G --> I["Feature Importance"]
+
+    F --> J["Prediction Module<br/>predict.py"]
+    F --> K["Explainability Module<br/>explain.py"]
+
+    K --> L["SHAP"]
+    K --> M["LIME"]
+
+    L --> N["Global SHAP Beewarm"]
+    L --> O["Local SHAP Explanation"]
+    L --> P["SHAP Waterfall"]
+
+    J --> Q["Streamlit Application"]
+    K --> Q
+
+    Q --> R["Predictions and Probabilities"]
+    Q --> S["Explainability Visualizations"]

@@ -6,6 +6,8 @@ __pycache__/
 # Virtual envoriments
 .venv/
 venv/
+.venv314/
+venv314/
 env/
 
 # Jupyter
